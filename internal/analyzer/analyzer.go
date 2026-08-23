@@ -196,18 +196,6 @@ func (s *Service) Analyze(ctx context.Context, req Request) (*store.AnalysisResu
 	// Сохраняем pending уже после проверки текста (иначе MkdirAll ломает Exists()).
 	_ = s.store.SaveAnalysis(ctx, pending)
 
-	plan := DosePlan{
-		PageChars:   s.cfg.PageChars,
-		DosePages:   s.cfg.DosePages,
-		BudgetChars: s.cfg.ContextBudgetChars,
-	}
-	doses := BuildDoses(corpus, plan)
-	if len(doses) == 0 {
-		return s.fail(ctx, pending, fmt.Errorf("не удалось нарезать текст на порции"))
-	}
-	log.Printf("analyze %s: corpus_runes≈%d doses=%d page=%d budget=%d sources=%v focus=%q config=%q",
-		id, len([]rune(corpus)), len(doses), plan.PageChars, plan.BudgetChars, sourceNames, focus, req.ConfigName)
-
 	doseSystem := s.prompts.DoseSystem
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		doseSystem = strings.TrimSpace(req.SystemPrompt)
@@ -217,6 +205,22 @@ func (s *Service) Analyze(ctx context.Context, req Request) (*store.AnalysisResu
 	} else if strings.TrimSpace(req.Rules) != "" {
 		doseSystem += "\n\nПравила:\n" + strings.TrimSpace(req.Rules)
 	}
+
+	// Упаковка по файлам под 31k токенов (hard 32k). Если всё влезает — один запрос.
+	doses := PackCorpusToDoses(corpus, PackPlan{
+		SafeTokens: s.cfg.TokenBudgetSafe,
+		HardTokens: s.cfg.TokenBudgetHard,
+		System:     doseSystem,
+		UserFocus:  focus,
+		Title:      title,
+		RegNumber:  id,
+		Law:        law,
+	})
+	if len(doses) == 0 {
+		return s.fail(ctx, pending, fmt.Errorf("не удалось нарезать текст на порции"))
+	}
+	log.Printf("analyze %s: corpus_runes≈%d doses=%d token_budget_safe=%d hard=%d sources=%v focus=%q config=%q",
+		id, len([]rune(corpus)), len(doses), s.cfg.TokenBudgetSafe, s.cfg.TokenBudgetHard, sourceNames, focus, req.ConfigName)
 
 	briefs := make([]doseBrief, 0, len(doses))
 	for _, d := range doses {
@@ -258,7 +262,7 @@ func (s *Service) Analyze(ctx context.Context, req Request) (*store.AnalysisResu
 	for _, b := range briefs {
 		items = append(items, store.ItemResult{
 			ID:       fmt.Sprintf("dose-%d", b.Index),
-			Title:    fmt.Sprintf("Порция %d/%d (стр. ~%d–%d)", b.Index, b.Total, b.PageFrom, b.PageTo),
+			Title:    fmt.Sprintf("Срез %d/%d (файлы/части ~%d–%d)", b.Index, b.Total, b.PageFrom, b.PageTo),
 			Status:   normalizeItemStatus(b.Status),
 			Score:    b.Score,
 			Findings: b.Notes,
@@ -295,6 +299,7 @@ func (s *Service) Analyze(ctx context.Context, req Request) (*store.AnalysisResu
 
 func (s *Service) analyzeDose(ctx context.Context, title, reg, law string, d Dose, focus, doseSystem string) (doseBrief, error) {
 	text := d.Text
+	safe, hard := clampTokenBudgets(s.cfg.TokenBudgetSafe, s.cfg.TokenBudgetHard)
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
@@ -308,6 +313,26 @@ func (s *Service) analyzeDose(ctx context.Context, title, reg, law string, d Dos
 		sys := doseSystem
 		if sys == "" {
 			sys = s.prompts.DoseSystem
+		}
+		// DoD: никогда не отправляем в LLM вход > hard (32000) токенов.
+		inTokens := EstimateTokens(sys) + EstimateTokens(user)
+		if inTokens > hard {
+			log.Printf("dose %d/%d input_tokens≈%d > hard=%d — ужимаем", d.Index, d.Total, inTokens, hard)
+			text = enforceHardTokenLimit(text, PackPlan{
+				SafeTokens: safe,
+				HardTokens: hard,
+				System:     sys,
+				UserFocus:  focus,
+				Title:      title,
+				RegNumber:  reg,
+				Law:        law,
+			})
+			user = buildDoseUser(title, reg, law, d, text, focus)
+			inTokens = EstimateTokens(sys) + EstimateTokens(user)
+			if inTokens > hard {
+				lastErr = fmt.Errorf("входной контекст ≈%d токенов превышает лимит %d", inTokens, hard)
+				continue
+			}
 		}
 		content, model, err := s.llm.ChatMaxTokens(ctx, []lmstudio.Message{
 			{Role: "system", Content: sys},

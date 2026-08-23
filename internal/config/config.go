@@ -26,9 +26,13 @@ type Config struct {
 	SynthMaxTokens  int // итоговый синтез
 
 	// Дозированная подача текста в модель.
-	PageChars          int // рун ≈ «страница»
-	DosePages          int // целевое число страниц в порции
-	ContextBudgetChars int // макс. рун текста порции под контекст модели
+	PageChars          int // legacy
+	DosePages          int // legacy
+	ContextBudgetChars int // legacy (rune budget); новый путь — TokenBudget*
+
+	// Лимиты входного контекста LLM (токены).
+	TokenBudgetSafe int // целевой потолок (31k)
+	TokenBudgetHard int // абсолютный запрет (32k)
 
 	// Legacy chunking (не используется новым пайплайном, оставлены для совместимости env).
 	ChunkSize    int
@@ -60,6 +64,8 @@ func Load() Config {
 		PageChars:          envInt("PAGE_CHARS", 1800),
 		DosePages:          envInt("DOSE_PAGES", 5),
 		ContextBudgetChars: envInt("CONTEXT_BUDGET_CHARS", 10000),
+		TokenBudgetSafe:    envInt("TOKEN_BUDGET_SAFE", 31000),
+		TokenBudgetHard:    envInt("TOKEN_BUDGET_HARD", 32000),
 		ChunkSize:          envInt("CHUNK_SIZE", 3500),
 		ChunkOverlap:       envInt("CHUNK_OVERLAP", 250),
 		MaxChunks:          envInt("MAX_CHUNKS", 40),
@@ -83,6 +89,15 @@ func Load() Config {
 	}
 	if cfg.ContextBudgetChars < 800 {
 		cfg.ContextBudgetChars = 800
+	}
+	if cfg.TokenBudgetHard <= 0 || cfg.TokenBudgetHard > 32000 {
+		cfg.TokenBudgetHard = 32000
+	}
+	if cfg.TokenBudgetSafe <= 0 {
+		cfg.TokenBudgetSafe = 31000
+	}
+	if cfg.TokenBudgetSafe >= cfg.TokenBudgetHard {
+		cfg.TokenBudgetSafe = cfg.TokenBudgetHard - 1000
 	}
 	if cfg.ChunkOverlap >= cfg.ChunkSize {
 		cfg.ChunkOverlap = cfg.ChunkSize / 5

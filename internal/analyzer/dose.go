@@ -157,5 +157,5 @@ func joinCorpus(parts []string) string {
 }
 
 func doseLabel(d Dose) string {
-	return fmt.Sprintf("порция %d/%d (стр. ~%d–%d)", d.Index, d.Total, d.PageFrom, d.PageTo)
+	return fmt.Sprintf("срез %d/%d (файлы/части ~%d–%d)", d.Index, d.Total, d.PageFrom, d.PageTo)
 }
