@@ -1,6 +1,12 @@
 ---
 name: postuplenie-zadachi
-description: Оркестрация поступления задачи — оценка специалистами, план lead, реализация, проверки, отчёт. Использовать при любой новой задаче / ТЗ / фиче / баге в проекте.
+description: >
+  ALWAYS use this skill for every user request in this repository that involves
+  work or investigation — new TZ, feature, bug, freeze/hang, fix, refactor,
+  research, follow-up, review, or informal Russian asks like «исправь», «добавь»,
+  «проверь», «не работает», «замирает». Full intake workflow: specialist review →
+  lead plan → implement → test/LLM/analyst review → lead report. Do not skip even
+  when phrasing is short or informal. Also invoke via /postuplenie-zadachi.
 ---
 
 # Поступление задачи
@@ -9,7 +15,14 @@ description: Оркестрация поступления задачи — оц
 
 ## Когда применять
 
-Любое новое ТЗ, фича, баг, исследование с ожидаемым результатом в репозитории.
+**Всегда** при любом пользовательском запросе на работу или разбор в этом репозитории:
+
+- новое ТЗ / фича / баг / исследование;
+- follow-up («исправь», «добавь», «доделай»);
+- зависания, остановки, «не работает», регрессии;
+- рефакторинг, проверка, ревью результата.
+
+Не ждать явной формулировки «новая задача» или «ТЗ». Не начинать код, пока не пройден входной цикл ниже (кроме чисто уточняющих вопросов без изменений в репо).
 
 ## Порядок
 
