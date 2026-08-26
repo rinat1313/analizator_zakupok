@@ -16,14 +16,11 @@ import (
 )
 
 // EndpointConfig — одна LM Studio.
-// Concurrent > 1 создаёт несколько слотов на один base_url
-// (удобно для одного сервера с lms load --parallel N).
 type EndpointConfig struct {
-	Name       string `yaml:"name" json:"name"`
-	BaseURL    string `yaml:"base_url" json:"base_url"`
-	APIKey     string `yaml:"api_key" json:"api_key"`
-	Model      string `yaml:"model" json:"model"`
-	Concurrent int    `yaml:"concurrent" json:"concurrent"`
+	Name    string `yaml:"name" json:"name"`
+	BaseURL string `yaml:"base_url" json:"base_url"`
+	APIKey  string `yaml:"api_key" json:"api_key"`
+	Model   string `yaml:"model" json:"model"`
 }
 
 type FileConfig struct {
@@ -228,72 +225,6 @@ func rewriteLoopbackURL(raw string, docker bool) string {
 	return strings.TrimRight(u.String(), "/")
 }
 
-// rewriteDockerLocalhost меняет 127.0.0.1/localhost → host.docker.internal
-// внутри контейнера (иначе LM Studio на Mac недоступен).
-func rewriteDockerLocalhost(u string) string {
-	if u == "" || os.Getenv("LM_STUDIO_REWRITE_LOCALHOST") == "0" {
-		return u
-	}
-	inDocker := os.Getenv("ZAKUPKI_IN_DOCKER") == "1"
-	if !inDocker {
-		if _, err := os.Stat("/.dockerenv"); err == nil {
-			inDocker = true
-		}
-	}
-	if !inDocker {
-		return u
-	}
-	repls := []struct{ old, neu string }{
-		{"http://127.0.0.1:", "http://host.docker.internal:"},
-		{"http://localhost:", "http://host.docker.internal:"},
-		{"https://127.0.0.1:", "https://host.docker.internal:"},
-		{"https://localhost:", "https://host.docker.internal:"},
-	}
-	for _, r := range repls {
-		if strings.HasPrefix(u, r.old) {
-			out := r.neu + strings.TrimPrefix(u, r.old)
-			if out != u {
-				log.Printf("lmpool: rewrite %s → %s (docker)", u, out)
-			}
-			return out
-		}
-	}
-	return u
-}
-
-// rewriteDockerLocalhost меняет 127.0.0.1/localhost → host.docker.internal
-// внутри контейнера (иначе LM Studio на Mac недоступен).
-func rewriteDockerLocalhost(u string) string {
-	if u == "" || os.Getenv("LM_STUDIO_REWRITE_LOCALHOST") == "0" {
-		return u
-	}
-	inDocker := os.Getenv("ZAKUPKI_IN_DOCKER") == "1"
-	if !inDocker {
-		if _, err := os.Stat("/.dockerenv"); err == nil {
-			inDocker = true
-		}
-	}
-	if !inDocker {
-		return u
-	}
-	repls := []struct{ old, neu string }{
-		{"http://127.0.0.1:", "http://host.docker.internal:"},
-		{"http://localhost:", "http://host.docker.internal:"},
-		{"https://127.0.0.1:", "https://host.docker.internal:"},
-		{"https://localhost:", "https://host.docker.internal:"},
-	}
-	for _, r := range repls {
-		if strings.HasPrefix(u, r.old) {
-			out := r.neu + strings.TrimPrefix(u, r.old)
-			if out != u {
-				log.Printf("lmpool: rewrite %s → %s (docker)", u, out)
-			}
-			return out
-		}
-	}
-	return u
-}
-
 func (p *Pool) StartHealth(ctx context.Context) {
 	p.Refresh(ctx)
 	t := time.NewTicker(p.healthEvery)
@@ -356,8 +287,6 @@ func (p *Pool) Status() Status {
 	if busy {
 		st.Busy = 1
 	}
-	st.Hosts = len(hostsAll)
-	st.HealthyHosts = len(hostsOK)
 	st.Available = st.Healthy - st.Busy
 	if st.Available < 0 {
 		st.Available = 0
@@ -438,9 +367,6 @@ func (p *Pool) chat(ctx context.Context, messages []lmstudio.Message, maxTokens 
 		}
 		return "", "", err
 	}
-	s.fails.Store(0)
-	s.healthy.Store(true)
-	s.lastErr.Store("")
 	return content, model, nil
 }
 
