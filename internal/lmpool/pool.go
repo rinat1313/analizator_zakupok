@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -63,9 +64,6 @@ type EndpointStatus struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// Load создаёт single-LLM пул: ровно 1 endpoint.
-// Приоритет: LM_STUDIO_BASE_URL (fallback) → иначе первый из YAML.
-// Лишние endpoint'ы в YAML игнорируются.
 func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 	fc := FileConfig{HealthIntervalSec: 15}
 	if path == "" {
@@ -121,49 +119,79 @@ func pickSingleEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (E
 		log.Printf("lmpool: single-LLM mode — ignoring %d extra endpoint(s) from config", len(fromFile)-1)
 	}
 
-	normalize := func(ep EndpointConfig) EndpointConfig {
-		ep.BaseURL = strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
-		if ep.APIKey == "" {
-			ep.APIKey = fallback.APIKey
-		}
-		if ep.APIKey == "" {
-			ep.APIKey = "lm-studio"
-		}
-		if ep.Model == "" {
-			ep.Model = fallback.Model
-		}
-		if ep.Name == "" {
-			ep.Name = "default"
-		}
-		return ep
+	ep, err := selectEndpoint(fromFile, fallback)
+	if err != nil {
+		return EndpointConfig{}, err
 	}
+	ep.BaseURL = rewriteLoopbackURL(ep.BaseURL, inDocker())
+	return ep, nil
+}
 
-	// Явный LM_STUDIO_BASE_URL (Docker/platform ENV) побеждает yaml.
+func selectEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (EndpointConfig, error) {
+	if len(fromFile) > 0 && strings.TrimSpace(fromFile[0].BaseURL) != "" {
+		return normalizeEndpoint(fromFile[0], fallback), nil
+	}
 	if v, ok := os.LookupEnv("LM_STUDIO_BASE_URL"); ok && strings.TrimSpace(v) != "" {
-		return normalize(EndpointConfig{
+		return normalizeEndpoint(EndpointConfig{
 			Name:    "default",
 			BaseURL: v,
 			APIKey:  fallback.APIKey,
 			Model:   fallback.Model,
-		}), nil
-	}
-	// Иначе — первый endpoint из yaml (локальный go run → 127.0.0.1).
-	if len(fromFile) > 0 {
-		ep := normalize(fromFile[0])
-		if ep.BaseURL == "" {
-			return EndpointConfig{}, fmt.Errorf("lmpool: empty base_url in configs/lm_studio.yaml")
-		}
-		return ep, nil
+		}, fallback), nil
 	}
 	if strings.TrimSpace(fallback.BaseURL) != "" {
-		return normalize(EndpointConfig{
+		return normalizeEndpoint(EndpointConfig{
 			Name:    "default",
 			BaseURL: fallback.BaseURL,
 			APIKey:  fallback.APIKey,
 			Model:   fallback.Model,
-		}), nil
+		}, fallback), nil
 	}
-	return EndpointConfig{}, fmt.Errorf("lmpool: no LM Studio endpoint configured (LM_STUDIO_BASE_URL or configs/lm_studio.yaml)")
+	return EndpointConfig{}, fmt.Errorf("lmpool: no LM Studio endpoint configured (configs/lm_studio.yaml or LM_STUDIO_BASE_URL)")
+}
+
+func normalizeEndpoint(ep EndpointConfig, fallback lmstudio.Options) EndpointConfig {
+	ep.BaseURL = strings.TrimRight(strings.TrimSpace(ep.BaseURL), "/")
+	if ep.APIKey == "" {
+		ep.APIKey = fallback.APIKey
+	}
+	if ep.APIKey == "" {
+		ep.APIKey = "lm-studio"
+	}
+	if ep.Model == "" {
+		ep.Model = fallback.Model
+	}
+	if ep.Name == "" {
+		ep.Name = "default"
+	}
+	return ep
+}
+
+var inDocker = func() bool {
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+}
+
+func rewriteLoopbackURL(raw string, docker bool) string {
+	if !docker {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return raw
+	}
+	host := u.Hostname()
+	switch host {
+	case "127.0.0.1", "localhost", "::1":
+	default:
+		return raw
+	}
+	if p := u.Port(); p != "" {
+		u.Host = "host.docker.internal:" + p
+	} else {
+		u.Host = "host.docker.internal"
+	}
+	return strings.TrimRight(u.String(), "/")
 }
 
 func (p *Pool) StartHealth(ctx context.Context) {
@@ -284,6 +312,7 @@ func (p *Pool) makeRelease() func() {
 // ChatMaxTokens отправляет запрос только если:
 //   - ctx уже под Hold (тот же анализ), или
 //   - удалось мгновенно взять эксклюзивный доступ (одиночный smoke).
+//
 // Иначе — ошибка, в LM Studio ничего не уходит (не встаём в очередь chat'ом).
 func (p *Pool) ChatMaxTokens(ctx context.Context, messages []lmstudio.Message, maxTokens int) (string, string, error) {
 	if owned, _ := ctx.Value(holdKey{}).(*Pool); owned == p {

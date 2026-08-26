@@ -1,4 +1,4 @@
-package lmpool_test
+package lmpool
 
 import (
 	"context"
@@ -8,11 +8,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rinat1313/analizator_zakupok/internal/lmpool"
 	"github.com/rinat1313/analizator_zakupok/internal/lmstudio"
 )
 
+func stubDocker(t *testing.T, docker bool) {
+	t.Helper()
+	orig := inDocker
+	inDocker = func() bool { return docker }
+	t.Cleanup(func() { inDocker = orig })
+}
+
 func TestLoadSingleEndpointIgnoresExtras(t *testing.T) {
+	stubDocker(t, false)
 	t.Setenv("LM_STUDIO_BASE_URL", "")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "lm.yaml")
@@ -30,7 +37,7 @@ health_interval_sec: 30
 		t.Fatal(err)
 	}
 
-	p, err := lmpool.Load(path, lmstudio.Options{})
+	p, err := Load(path, lmstudio.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,25 +51,168 @@ health_interval_sec: 30
 	if p.BaseURL() != "http://127.0.0.1:1234/v1" {
 		t.Fatalf("base=%s", p.BaseURL())
 	}
+	if p.Model() != "m1" {
+		t.Fatalf("model=%s", p.Model())
+	}
+}
 
-	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
-	p2, err := lmpool.Load(path, lmstudio.Options{
-		BaseURL: "http://10.0.0.5:1234/v1",
+func TestLoadYAMLWinsOverEnv(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://host.docker.internal:1234/v1")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lm.yaml")
+	content := []byte(`
+endpoints:
+  - base_url: http://192.168.1.124:1234/v1
+    api_key: from-yaml
+    model: yaml-model
+    name: lan
+`)
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := Load(path, lmstudio.Options{
+		BaseURL: "http://host.docker.internal:1234/v1",
+		APIKey:  "from-env",
 		Model:   "env-model",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p2.BaseURL() != "http://10.0.0.5:1234/v1" {
-		t.Fatalf("base=%s", p2.BaseURL())
+	if p.BaseURL() != "http://192.168.1.124:1234/v1" {
+		t.Fatalf("base=%s", p.BaseURL())
 	}
-	if p2.Model() != "env-model" {
-		t.Fatalf("model=%s", p2.Model())
+	if p.Model() != "yaml-model" {
+		t.Fatalf("model=%s", p.Model())
+	}
+	st := p.Status()
+	if len(st.Endpoints) != 1 || st.Endpoints[0].Name != "lan" {
+		t.Fatalf("status=%+v", st)
+	}
+}
+
+func TestPickSingleEndpointYAMLWinsAPIKey(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://host.docker.internal:1234/v1")
+	ep, err := pickSingleEndpoint([]EndpointConfig{{
+		BaseURL: "http://192.168.1.124:1234/v1",
+		APIKey:  "from-yaml",
+		Model:   "yaml-model",
+		Name:    "lan",
+	}}, lmstudio.Options{
+		BaseURL: "http://host.docker.internal:1234/v1",
+		APIKey:  "from-env",
+		Model:   "env-model",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.BaseURL != "http://192.168.1.124:1234/v1" || ep.APIKey != "from-yaml" || ep.Model != "yaml-model" || ep.Name != "lan" {
+		t.Fatalf("%+v", ep)
+	}
+}
+
+func TestPickSingleEndpointEnvFallback(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
+	ep, err := pickSingleEndpoint(nil, lmstudio.Options{Model: "env-model", APIKey: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.BaseURL != "http://10.0.0.5:1234/v1" {
+		t.Fatalf("base=%s", ep.BaseURL)
+	}
+	if ep.Model != "env-model" {
+		t.Fatalf("model=%s", ep.Model)
+	}
+}
+
+func TestPickSingleEndpointEmptyYAMLUsesEnv(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
+	ep, err := pickSingleEndpoint([]EndpointConfig{{BaseURL: "  ", Name: "x"}}, lmstudio.Options{Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.BaseURL != "http://10.0.0.5:1234/v1" {
+		t.Fatalf("base=%s", ep.BaseURL)
+	}
+}
+
+func TestPickSingleEndpointEmptyEnvUsesYAML(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "")
+	ep, err := pickSingleEndpoint([]EndpointConfig{{
+		BaseURL: "http://192.168.1.124:1234/v1",
+		Model:   "m",
+	}}, lmstudio.Options{BaseURL: "http://127.0.0.1:1234/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.BaseURL != "http://192.168.1.124:1234/v1" {
+		t.Fatalf("base=%s", ep.BaseURL)
+	}
+}
+
+func TestRewriteLoopbackURL(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		inDocker bool
+		want     string
+	}{
+		{"host loopback", "http://127.0.0.1:1234/v1", false, "http://127.0.0.1:1234/v1"},
+		{"docker loopback", "http://127.0.0.1:1234/v1", true, "http://host.docker.internal:1234/v1"},
+		{"docker localhost", "http://localhost:1234/v1", true, "http://host.docker.internal:1234/v1"},
+		{"docker ipv6", "http://[::1]:1234/v1", true, "http://host.docker.internal:1234/v1"},
+		{"docker lan", "http://192.168.1.124:1234/v1", true, "http://192.168.1.124:1234/v1"},
+		{"docker already", "http://host.docker.internal:1234/v1", true, "http://host.docker.internal:1234/v1"},
+		{"host lan", "http://192.168.1.124:1234/v1", false, "http://192.168.1.124:1234/v1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rewriteLoopbackURL(tc.raw, tc.inDocker)
+			if got != tc.want {
+				t.Fatalf("got %s want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPickSingleEndpointDockerRewritesLoopback(t *testing.T) {
+	stubDocker(t, true)
+	t.Setenv("LM_STUDIO_BASE_URL", "")
+	ep, err := pickSingleEndpoint([]EndpointConfig{{
+		BaseURL: "http://127.0.0.1:1234/v1",
+		Model:   "m",
+	}}, lmstudio.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.BaseURL != "http://host.docker.internal:1234/v1" {
+		t.Fatalf("base=%s", ep.BaseURL)
+	}
+}
+
+func TestPickSingleEndpointDockerKeepsLAN(t *testing.T) {
+	stubDocker(t, true)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://host.docker.internal:1234/v1")
+	ep, err := pickSingleEndpoint([]EndpointConfig{{
+		BaseURL: "http://192.168.1.124:1234/v1",
+		Model:   "m",
+	}}, lmstudio.Options{BaseURL: "http://host.docker.internal:1234/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep.BaseURL != "http://192.168.1.124:1234/v1" {
+		t.Fatalf("base=%s", ep.BaseURL)
 	}
 }
 
 func TestTryHoldExclusive(t *testing.T) {
-	p, err := lmpool.Load("", lmstudio.Options{BaseURL: "http://127.0.0.1:1/v1", Model: "x"})
+	stubDocker(t, false)
+	p, err := Load("", lmstudio.Options{BaseURL: "http://127.0.0.1:1/v1", Model: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +255,8 @@ func TestTryHoldExclusive(t *testing.T) {
 }
 
 func TestHoldQueuesSecondCaller(t *testing.T) {
-	p, err := lmpool.Load("", lmstudio.Options{BaseURL: "http://127.0.0.1:1/v1", Model: "x"})
+	stubDocker(t, false)
+	p, err := Load("", lmstudio.Options{BaseURL: "http://127.0.0.1:1/v1", Model: "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

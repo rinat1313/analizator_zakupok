@@ -1,6 +1,6 @@
 # Инструкция интегратора: analizator_zakupok + LM Studio
 
-Кратко: **правила оценки** правятся в YAML-чек-листах, **общие промпты** — в `configs/prompts/`, **LM Studio** настраивается отдельно (сервер + модель), а микросервис только указывает URL/модель через `.env`.
+Кратко: **правила оценки** правятся в YAML-чек-листах, **общие промпты** — в `configs/prompts/`, **адрес LM Studio** — в `configs/lm_studio.yaml`.
 
 ---
 
@@ -11,7 +11,7 @@
 | Правила оценки (пункты, вопросы, keywords) | `configs/checklists/*.yaml` | нет*, volume `./configs` уже смонтирован |
 | System-промпт «как отвечать» для пункта | `configs/prompts/item_system.txt` | нет* |
 | System-промпт итога (participate/caution/skip) | `configs/prompts/synthesize_system.txt` | нет* |
-| URL LM Studio, модель, температура | `.env` / docker-compose env | да (пересоздать контейнер) |
+| URL и модель LM Studio | `configs/lm_studio.yaml` (`endpoints[0]`) | да (рестарт процесса/контейнера) |
 | Загрузка модели, порт, LAN | **приложение LM Studio** на ПК с GPU | — |
 
 \* при `docker compose` с volume `./configs:/app/configs:ro` — достаточно сохранить файл; сервис читает чек-лист на каждый запрос. Промпты кэшируются в памяти процесса — после правки `configs/prompts/` сделайте `docker compose restart analizator`.
@@ -26,7 +26,7 @@
    - **Start Server**
    - порт по умолчанию **1234**
    - включите **Serve on Local Network** / bind `0.0.0.0` (чтобы другие ПК в LAN видели сервер)
-4. Скопируйте **идентификатор модели** из LM Studio (поле Model) — его кладёте в `LM_STUDIO_MODEL`.
+4. Скопируйте **идентификатор модели** из LM Studio (поле Model) — его кладёте в `configs/lm_studio.yaml` (`model`).
 5. Проверка с любого ПК в сети:
 
 ```bash
@@ -43,34 +43,41 @@ curl http://<IP-машины-с-LM>:1234/v1/models
 
 ### Вариант A — analizator на том же ПК, что LM Studio
 
+В `configs/lm_studio.yaml`:
+
+```yaml
+endpoints:
+  - base_url: http://127.0.0.1:1234/v1
+    api_key: lm-studio
+    model: <id из LM Studio>
+    name: local
+```
+
 ```bash
 cp .env.example .env
-# LM_STUDIO_BASE_URL=http://127.0.0.1:1234/v1
-# LM_STUDIO_MODEL=<id из LM Studio>
 go run ./cmd/analizator
 # или: docker compose up -d --build
 ```
 
-В Docker / `zakupki-platform ./up.sh --ai` образ задаёт
-`LM_STUDIO_BASE_URL=http://host.docker.internal:1234/v1` (это LM Studio на вашей
-машине; `127.0.0.1` внутри контейнера — не хост). Core ходит в анализатор по
-`ANALIZATOR_URL=http://analizator:8088`.
+В Docker `127.0.0.1` в yaml подменяется на `host.docker.internal` (LM Studio на машине хоста; `127.0.0.1` внутри контейнера — не хост). Core ходит в анализатор по `ANALIZATOR_URL=http://analizator:8088`.
 
 ### Вариант B — LM Studio на другом ПК в локальной сети (рекомендуется для «сервер с GPU»)
 
 1. Узнайте IP ПК с LM Studio, например `192.168.1.50`.
 2. В LM Studio включите Serve on Local Network.
-3. На машине с analizator:
+3. В `configs/lm_studio.yaml` поставьте этот адрес:
 
-```bash
-cp .env.lan.example .env
-# отредактируйте:
-# LM_STUDIO_BASE_URL=http://192.168.1.50:1234/v1
-# LM_STUDIO_MODEL=...
-docker compose up -d --build
+```yaml
+endpoints:
+  - base_url: http://192.168.1.50:1234/v1
+    api_key: lm-studio
+    model: <id из LM Studio>
+    name: lan
 ```
 
-Или без Docker:
+4. Перезапустите анализатор (`docker compose restart analizator` или заново `go run`).
+
+Или без yaml — fallback через окружение:
 
 ```bash
 export LM_STUDIO_BASE_URL=http://192.168.1.50:1234/v1
@@ -83,9 +90,10 @@ go run ./cmd/analizator
 
 ```bash
 curl -s http://127.0.0.1:8088/health
+curl -s 'http://127.0.0.1:8088/health?lm=1'
 ```
 
-В ответе должно быть `"lm_studio":"ok"`. Если `"unavailable"` — смотрите `lm_studio_error`, URL и фаервол.
+В `health` поле `lm_base_url` должно совпадать с `base_url` из yaml (в Docker для `127.0.0.1` будет `host.docker.internal`). С `?lm=1` ожидайте `"lm_studio":"ok"`. Если `"unavailable"` — смотрите `lm_studio_error`, URL и фаервол.
 
 ---
 
@@ -192,8 +200,9 @@ go run ./cmd/parser -limit 1 -analyze-url http://127.0.0.1:8088
 ## 9. Переменные окружения (минимум)
 
 ```env
-LM_STUDIO_BASE_URL=http://192.168.1.50:1234/v1
-LM_STUDIO_MODEL=<id модели>
+# URL LLM задаётся в configs/lm_studio.yaml; эти переменные — только fallback
+# LM_STUDIO_BASE_URL=http://192.168.1.50:1234/v1
+# LM_STUDIO_MODEL=<id модели>
 TENDERS_ROOT=/path/to/DataCode/result
 CHECKLISTS_DIR=configs/checklists
 PROMPTS_DIR=configs/prompts

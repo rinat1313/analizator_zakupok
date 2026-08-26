@@ -20,14 +20,11 @@ AI-ассистент анализа госзакупок для [ZakupkiParser]
 
 ```bash
 # 1) LM Studio: Local Server на :1234 (для LAN — Serve on Local Network)
-# 2) скопируйте env
-cp .env.example .env          # тот же ПК
-# или: cp .env.lan.example .env  # LM Studio на другом IP в сети
+# 2) URL и модель — в configs/lm_studio.yaml (после правки нужен рестарт)
+# 3) опционально .env для TENDERS_ROOT и прочих настроек
+cp .env.example .env
 
-export LM_STUDIO_BASE_URL=http://127.0.0.1:1234/v1   # или http://192.168.x.x:1234/v1
-export LM_STUDIO_MODEL=ваш-идентификатор-модели
 export TENDERS_ROOT=/path/to/ZakupkiParser/DataCode/result
-
 go run ./cmd/analizator
 ```
 
@@ -54,7 +51,7 @@ docker compose up -d --build
 
 Сервис слушает `:8088`. Каталог тендеров — volume `tenders_data` (или смонтируйте `../DataCode/result`).
 
-LM Studio на хосте `:1234`. В Docker — `http://host.docker.internal:1234/v1`; локально (`go run`) — `http://127.0.0.1:1234/v1`.
+Адрес LM Studio — `configs/lm_studio.yaml` (`endpoints[0].base_url`). В Docker `127.0.0.1` подменяется на `host.docker.internal`; для LLM на другой машине укажите LAN IP и перезапустите контейнер.
 
 ## Совместно с ZakupkiParser
 
@@ -142,7 +139,7 @@ YAML в `configs/checklists/`:
 |------------|--------------|--------|
 | `HTTP_ADDR` | `:8088` | bind |
 | `TENDERS_ROOT` | `/data/tenders` | корень `result/` парсера |
-| `LM_STUDIO_BASE_URL` | `http://127.0.0.1:1234/v1` (host) / `host.docker.internal` (Docker) | OpenAI-compatible LM Studio |
+| `LM_STUDIO_BASE_URL` | fallback, если yaml пустой | OpenAI-compatible LM Studio; основной URL — `configs/lm_studio.yaml` |
 | `LM_STUDIO_MODEL` | `local-model` | id модели в LM Studio |
 | `LM_STUDIO_API_KEY` | `lm-studio` | любой непустой ключ |
 | `CHUNK_SIZE` | `3500` | размер куска (руны) |
