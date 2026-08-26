@@ -15,12 +15,22 @@
 #   base_url: http://192.168.1.124:1234/v1
 
 endpoints:
+  - base_url: http://10.2.12.130:1234/v1
+    api_key: lm-studio
+    model: qwen/qwen3-8b
+    name: lm-130
+    concurrent: 4
   - base_url: http://192.168.1.124:1234/v1
     api_key: lm-studio
     model: qwen/qwen3-8b
     name: lm-124
-    concurrent: 4
-  - base_url: http://host.docker.internal:1234/v1
+    concurrent: 2
+  - base_url: http://172.25.16.1:1234/v1
+    api_key: lm-studio
+    model: qwen/qwen3-8b
+    name: lm-172
+    concurrent: 2
+  - base_url: http://127.0.0.1:1234/v1
     api_key: lm-studio
     model: local-model
     name: local
