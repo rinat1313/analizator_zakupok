@@ -403,6 +403,9 @@ func (p *Pool) chat(ctx context.Context, messages []lmstudio.Message, maxTokens 
 		}
 		return "", "", err
 	}
+	s.fails.Store(0)
+	s.healthy.Store(true)
+	s.lastErr.Store("")
 	return content, model, nil
 }
 
