@@ -1,11 +1,14 @@
 # Автономный запуск analizator_zakupok (отдельный сервис).
 #
-# URL LM Studio задаётся в configs/lm_studio.yaml (volume ./configs).
-#   go run / Docker+локальная LM Studio: http://127.0.0.1:1234/v1
-#     (в контейнере 127.0.0.1 подменяется на host.docker.internal)
-#   LM Studio на другой машине: http://192.168.x.x:1234/v1
+# URL LM Studio — живая строка endpoints[0].base_url в configs/lm_studio.yaml
+# (volume ./configs:/app/configs:ro). Env LM_STUDIO_BASE_URL не побеждает непустой yaml.
+#   go run / Docker + LM Studio на этом хосте: http://127.0.0.1:1234/v1
+#     в контейнере loopback (127.0.0.1/localhost/::1) → host.docker.internal
+#     extra_hosts host-gateway: на Docker Desktop это 192.168.65.254 (не IP LLM в LAN)
+#   LM Studio на другой машине: замените base_url на http://<LAN-IP>:1234/v1
+#     LAN не переписывается; анализ ходит на этот адрес, не на host.docker.internal
 # После правки yaml: docker compose restart analizator
-# Логи запуска: ./logs/boot-*.log (последние 5) и GET /api/v1/logs/startup
+# Проверка: logs/boot-*.log, GET /health, GET /health?lm=1, GET /api/v1/logs/startup
 #
 # Платформа (zakupki-platform ./up.sh --ai) поднимает этот же образ
 # и задаёт core ANALIZATOR_URL=http://analizator:8088.

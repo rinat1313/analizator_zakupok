@@ -62,14 +62,12 @@ func main() {
 		log.Fatalf("lmpool: %v", err)
 	}
 	info := pool.Info()
-	boot.Printf("lm config file=%s read=%v endpoints=%d parse_error=%q", info.FilePath, info.FileRead, info.EndpointCount, info.FileError)
+	boot.Printf("%s", info.BootLine())
 	if !info.FileRead {
-		boot.Printf("lm config file missing — if running in Docker/platform, mount configs (./configs:/app/configs) or the image default 127.0.0.1 is rewritten to host.docker.internal")
+		boot.Printf("lm config file missing — mount ./configs:/app/configs or set LM_STUDIO_BASE_URL")
 	}
-	boot.Printf("lm source=%s name=%s model=%s raw_base_url=%s effective_base_url=%s rewritten=%v in_docker=%v",
-		info.Source, info.Name, info.Model, info.RawBaseURL, info.EffectiveURL, info.Rewritten, info.InDocker)
-	if info.Rewritten {
-		boot.Printf("lm loopback rewritten for Docker — for LM Studio on another machine set endpoints[0].base_url to the LAN IP in %s and restart", info.FilePath)
+	if info.InDocker && info.Rewritten {
+		boot.Printf("lm warning: loopback rewritten to host.docker.internal (Docker Desktop host-gateway 192.168.65.254, not a LAN LLM). Analysis will call that host. For LM Studio on another machine set the live endpoints[0].base_url in %s to the LAN IP and restart", info.FilePath)
 	}
 
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -42,6 +42,8 @@ curl http://<IP-машины-с-LM>:1234/v1/models
 
 ## 3. Подключение микросервиса к LM Studio в LAN
 
+Правится **живая** строка `endpoints[0].base_url` в `configs/lm_studio.yaml`, не комментарий. После правки — рестарт процесса/контейнера.
+
 ### Вариант A — analizator на том же ПК, что LM Studio
 
 В `configs/lm_studio.yaml`:
@@ -60,13 +62,13 @@ go run ./cmd/analizator
 # или: docker compose up -d --build
 ```
 
-В Docker `127.0.0.1` в yaml подменяется на `host.docker.internal` (LM Studio на машине хоста; `127.0.0.1` внутри контейнера — не хост). Core ходит в анализатор по `ANALIZATOR_URL=http://analizator:8088`.
+В Docker loopback (`127.0.0.1` / `localhost` / `::1`) в yaml подменяется на `host.docker.internal`. На Docker Desktop это host-gateway **`192.168.65.254`** (адрес VM-хоста Docker, не IP машины с LLM в LAN). `127.0.0.1` внутри контейнера — не хост. Core ходит в анализатор по `ANALIZATOR_URL=http://analizator:8088`.
 
 ### Вариант B — LM Studio на другом ПК в локальной сети (рекомендуется для «сервер с GPU»)
 
 1. Узнайте IP ПК с LM Studio, например `192.168.1.50`.
 2. В LM Studio включите Serve on Local Network.
-3. В `configs/lm_studio.yaml` поставьте этот адрес:
+3. В `configs/lm_studio.yaml` замените **живую** строку `base_url` (не комментарий) на этот адрес:
 
 ```yaml
 endpoints:
@@ -78,7 +80,9 @@ endpoints:
 
 4. Перезапустите анализатор (`docker compose restart analizator` или заново `go run`).
 
-Или без yaml — fallback через окружение:
+LAN-адрес **не** переписывается. Кнопка анализа / `POST /api/v1/analyze` ходит на `effective_base_url` из yaml, **не** на `host.docker.internal`.
+
+Или без yaml — fallback через окружение (только если файла нет или `base_url` пустой; env не побеждает непустой yaml):
 
 ```bash
 export LM_STUDIO_BASE_URL=http://192.168.1.50:1234/v1
@@ -92,9 +96,10 @@ go run ./cmd/analizator
 ```bash
 curl -s http://127.0.0.1:8088/health
 curl -s 'http://127.0.0.1:8088/health?lm=1'
+curl -sS http://127.0.0.1:8088/api/v1/logs/startup
 ```
 
-В `health` поле `lm_base_url` должно совпадать с `base_url` из yaml (в Docker для `127.0.0.1` будет `host.docker.internal`). С `?lm=1` ожидайте `"lm_studio":"ok"`. Если `"unavailable"` — смотрите `lm_studio_error`, URL и фаервол.
+В boot-логе одна строка `lm source=… file=… read=… endpoints=… parse_error=… raw_base_url=… effective_base_url=… rewritten=… in_docker=…`. В `health` поле `lm_base_url` должно совпадать с `effective_base_url` (в Docker для loopback будет `host.docker.internal`; для LAN в yaml — тот же LAN). С `?lm=1` ожидайте `"lm_studio":"ok"`. Если `"unavailable"` — смотрите `lm_studio_error`, URL и фаервол.
 
 ### Логи запуска (куда смотреть)
 
@@ -120,7 +125,7 @@ exit
 
 Или без shell: `docker compose logs analizator` (тот же текст в stdout).
 
-Если поднимаете **весь проект** (zakupki-platform), их compose может **не** монтировать `configs/lm_studio.yaml` и `./logs`. Тогда в контейнере будет образный `127.0.0.1` → rewrite на `host.docker.internal` (`192.168.65.254`). Имя контейнера смотрите через `docker ps`; вход: `docker exec -it <имя> sh`.
+Если поднимаете **весь проект** (zakupki-platform), их compose может **не** монтировать `configs/lm_studio.yaml` и `./logs`. Тогда в контейнере будет образный `127.0.0.1` → rewrite на `host.docker.internal` (`192.168.65.254` = Docker Desktop host-gateway, не LAN LLM). Имя контейнера смотрите через `docker ps`; вход: `docker exec -it <имя> sh`.
 
 ---
 

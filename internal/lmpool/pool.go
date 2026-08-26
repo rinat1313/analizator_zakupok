@@ -79,6 +79,16 @@ type EndpointStatus struct {
 	Error   string `json:"error,omitempty"`
 }
 
+func (i LoadInfo) BootLine() string {
+	return fmt.Sprintf("lm source=%s file=%s read=%v endpoints=%d parse_error=%q raw_base_url=%s effective_base_url=%s rewritten=%v in_docker=%v",
+		i.Source, i.FilePath, i.FileRead, i.EndpointCount, i.FileError, i.RawBaseURL, i.EffectiveURL, i.Rewritten, i.InDocker)
+}
+
+func envBaseURLSet() bool {
+	v, ok := os.LookupEnv("LM_STUDIO_BASE_URL")
+	return ok && strings.TrimSpace(v) != ""
+}
+
 func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 	info := LoadInfo{InDocker: inDocker()}
 	fc := FileConfig{HealthIntervalSec: 15}
@@ -93,13 +103,19 @@ func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 		info.FileRead = true
 		if uerr := yaml.Unmarshal(b, &fc); uerr != nil {
 			info.FileError = uerr.Error()
-			log.Printf("lmpool: parse %s: %v", path, uerr)
+			log.Printf("%s", info.BootLine())
+			return nil, fmt.Errorf("lmpool: parse %s: %w", path, uerr)
 		}
 		info.EndpointCount = len(fc.Endpoints)
 		log.Printf("lmpool: loaded %s (%d endpoints in file)", path, len(fc.Endpoints))
 	} else {
 		info.FileError = err.Error()
 		log.Printf("lmpool: no file %s (%v) — using LM_STUDIO_BASE_URL", path, err)
+	}
+
+	if info.InDocker && !info.FileRead && !envBaseURLSet() {
+		log.Printf("%s", info.BootLine())
+		return nil, fmt.Errorf("lmpool: docker: file %s not read and LM_STUDIO_BASE_URL is unset; mount ./configs:/app/configs or set LM_STUDIO_BASE_URL", path)
 	}
 
 	ep, source, raw, rewritten, err := pickSingleEndpoint(fc.Endpoints, fallback)
@@ -140,6 +156,7 @@ func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 	}
 	p.healthy.Store(true)
 	p.lastErr.Store("")
+	log.Printf("%s", info.BootLine())
 	log.Printf("lmpool: single-LLM mode endpoint=%s model=%s max_parallel=1", ep.BaseURL, ep.Model)
 	return p, nil
 }

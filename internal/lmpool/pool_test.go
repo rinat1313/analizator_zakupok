@@ -304,6 +304,153 @@ func TestHoldQueuesSecondCaller(t *testing.T) {
 	release2()
 }
 
+func TestLoadDockerLANFromYAMLWinsEnv(t *testing.T) {
+	stubDocker(t, true)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://host.docker.internal:1234/v1")
+	path := writePoolYAML(t, `
+endpoints:
+  - base_url: http://192.168.1.50:1234/v1
+    model: yaml-model
+    name: lan
+`)
+	p, err := Load(path, lmstudio.Options{BaseURL: "http://host.docker.internal:1234/v1", Model: "env-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := p.Info()
+	if info.Source != "file" {
+		t.Fatalf("source=%s", info.Source)
+	}
+	if info.Rewritten {
+		t.Fatalf("rewritten=%v info=%+v", info.Rewritten, info)
+	}
+	if p.BaseURL() != "http://192.168.1.50:1234/v1" || info.EffectiveURL != "http://192.168.1.50:1234/v1" {
+		t.Fatalf("base=%s effective=%s", p.BaseURL(), info.EffectiveURL)
+	}
+	line := info.BootLine()
+	if !strings.Contains(line, "source=file") || !strings.Contains(line, "rewritten=false") || !strings.Contains(line, "in_docker=true") {
+		t.Fatalf("boot=%s", line)
+	}
+}
+
+func TestLoadDockerLoopbackRewrites(t *testing.T) {
+	stubDocker(t, true)
+	t.Setenv("LM_STUDIO_BASE_URL", "")
+	path := writePoolYAML(t, `
+endpoints:
+  - base_url: http://127.0.0.1:1234/v1
+    model: m
+`)
+	p, err := Load(path, lmstudio.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := p.Info()
+	if info.Source != "file" || !info.Rewritten {
+		t.Fatalf("info=%+v", info)
+	}
+	if p.BaseURL() != "http://host.docker.internal:1234/v1" {
+		t.Fatalf("base=%s", p.BaseURL())
+	}
+	if info.RawBaseURL != "http://127.0.0.1:1234/v1" || info.EffectiveURL != "http://host.docker.internal:1234/v1" {
+		t.Fatalf("raw=%s effective=%s", info.RawBaseURL, info.EffectiveURL)
+	}
+}
+
+func TestLoadEmptyYAMLBaseURLUsesEnv(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
+	path := writePoolYAML(t, `
+endpoints:
+  - base_url: ""
+    name: x
+`)
+	p, err := Load(path, lmstudio.Options{Model: "env-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := p.Info()
+	if info.Source != "env" {
+		t.Fatalf("source=%s", info.Source)
+	}
+	if p.BaseURL() != "http://10.0.0.5:1234/v1" {
+		t.Fatalf("base=%s", p.BaseURL())
+	}
+}
+
+func TestLoadParseError(t *testing.T) {
+	stubDocker(t, false)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
+	path := writePoolYAML(t, "endpoints: [\n")
+	_, err := Load(path, lmstudio.Options{BaseURL: "http://127.0.0.1:1234/v1"})
+	if err == nil {
+		t.Fatal("expected parse error")
+	}
+	if !strings.Contains(err.Error(), "parse") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestLoadDockerMissingFileNoEnv(t *testing.T) {
+	stubDocker(t, true)
+	t.Setenv("LM_STUDIO_BASE_URL", "")
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	_, err := Load(missing, lmstudio.Options{BaseURL: "http://127.0.0.1:1234/v1", Model: "x"})
+	if err == nil {
+		t.Fatal("expected error when docker file missing and env unset")
+	}
+	if !strings.Contains(err.Error(), "LM_STUDIO_BASE_URL") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestLoadEnvLANNoRewriteInDocker(t *testing.T) {
+	stubDocker(t, true)
+	t.Setenv("LM_STUDIO_BASE_URL", "http://192.168.1.50:1234/v1")
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	p, err := Load(missing, lmstudio.Options{BaseURL: "http://host.docker.internal:1234/v1", Model: "env-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := p.Info()
+	if info.Source != "env" {
+		t.Fatalf("source=%s", info.Source)
+	}
+	if info.Rewritten {
+		t.Fatalf("rewritten=%v info=%+v", info.Rewritten, info)
+	}
+	if p.BaseURL() != "http://192.168.1.50:1234/v1" {
+		t.Fatalf("base=%s", p.BaseURL())
+	}
+}
+
+func TestLoadInfoBootLine(t *testing.T) {
+	info := LoadInfo{
+		Source:        "file",
+		FilePath:      "/app/configs/lm_studio.yaml",
+		FileRead:      true,
+		EndpointCount: 1,
+		RawBaseURL:    "http://127.0.0.1:1234/v1",
+		EffectiveURL:  "http://host.docker.internal:1234/v1",
+		Rewritten:     true,
+		InDocker:      true,
+	}
+	got := info.BootLine()
+	want := `lm source=file file=/app/configs/lm_studio.yaml read=true endpoints=1 parse_error="" raw_base_url=http://127.0.0.1:1234/v1 effective_base_url=http://host.docker.internal:1234/v1 rewritten=true in_docker=true`
+	if got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
+
+func writePoolYAML(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "lm.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestProbeDoesNotHold(t *testing.T) {
 	stubDocker(t, false)
 	p, err := Load("", lmstudio.Options{BaseURL: "http://127.0.0.1:1/v1", Model: "x"})

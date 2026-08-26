@@ -51,9 +51,9 @@ docker compose up -d --build
 
 Сервис слушает `:8088`. Каталог тендеров — volume `tenders_data` (или смонтируйте `../DataCode/result`).
 
-Адрес LM Studio — `configs/lm_studio.yaml` (`endpoints[0].base_url`). В Docker `127.0.0.1` подменяется на `host.docker.internal`; для LLM на другой машине укажите LAN IP и перезапустите контейнер.
+Адрес LM Studio — живая строка `endpoints[0].base_url` в `configs/lm_studio.yaml` (не комментарий). Compose монтирует `./configs:/app/configs:ro`; `LM_STUDIO_BASE_URL` не побеждает непустой yaml. В Docker loopback (`127.0.0.1` / `localhost` / `::1`) подменяется на `host.docker.internal` (Docker Desktop host-gateway **`192.168.65.254`** — это не IP LLM в LAN). LAN-адрес не переписывается: кнопка анализа / `POST /api/v1/analyze` ходит на `effective_base_url`, а не на `host.docker.internal`. После правки yaml: `docker compose restart analizator`.
 
-Лог запуска (последние 5 файлов `logs/boot-*.log`): какой yaml прочитан, итоговый URL, `GET …/models`. С хоста: `curl -sS http://127.0.0.1:8088/api/v1/logs/startup` или `cat logs/$(ls -t logs/boot-*.log | head -1)`. В контейнер **без SSH**: `docker compose exec analizator sh`, файлы в `/app/logs`. Если «весь проект» (zakupki-platform) не монтирует `./configs`, в контейнере останется дефолтный `127.0.0.1` → `host.docker.internal`.
+Проверка: boot-лог (`lm source=… file=… read=… endpoints=… parse_error=… raw_base_url=… effective_base_url=… rewritten=… in_docker=…`), `GET /health`, `GET /health?lm=1`, `GET /api/v1/logs/startup`. С хоста: `curl -sS http://127.0.0.1:8088/api/v1/logs/startup` или `cat logs/$(ls -t logs/boot-*.log | head -1)`. В контейнер **без SSH**: `docker compose exec analizator sh`, файлы в `/app/logs`. Если «весь проект» (zakupki-platform) не монтирует `./configs`, в образе останется дефолтный `127.0.0.1` → rewrite на `host.docker.internal`.
 
 ## Совместно с ZakupkiParser
 

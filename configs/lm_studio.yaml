@@ -1,18 +1,17 @@
 # Единственная LM Studio (OpenAI-compatible /v1).
 # Режим: single exclusive — max_parallel=1.
 #
-# Приоритет URL:
-#   1) этот файл (первый endpoints[].base_url)
-#   2) LM_STUDIO_BASE_URL, только если файла нет или base_url пустой
+# Источник истины — живая строка endpoints[0].base_url ниже (не комментарий).
+# Приоритет URL: этот файл → LM_STUDIO_BASE_URL → встроенный fallback.
+# Env не побеждает непустой base_url в этом файле.
 #
 # После правки перезапустите процесс / контейнер (hot-reload нет).
 # Лог старта: logs/boot-*.log (5 файлов) и GET /api/v1/logs/startup
 #
-# go run на хосте:            http://127.0.0.1:1234/v1
-# Docker, LM Studio на этом же ПК: оставьте 127.0.0.1 —
-#   сервис подменит на http://host.docker.internal:1234/v1
-# Docker, LM Studio на другой машине в LAN:
-#   base_url: http://192.168.1.124:1234/v1
+# Дефолт — loopback. В Docker 127.0.0.1/localhost/::1 подменяется на
+# host.docker.internal (Docker Desktop host-gateway 192.168.65.254).
+# Для LM Studio на другой машине замените значение base_url на
+# http://<LAN-IP>:1234/v1 и перезапустите. LAN-адрес не переписывается.
 
 endpoints:
   - base_url: http://127.0.0.1:1234/v1
