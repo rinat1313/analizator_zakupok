@@ -6,6 +6,7 @@
 #   2) LM_STUDIO_BASE_URL, только если файла нет или base_url пустой
 #
 # После правки перезапустите процесс / контейнер (hot-reload нет).
+# Лог старта: logs/boot-*.log (5 файлов) и GET /api/v1/logs/startup
 #
 # go run на хосте:            http://127.0.0.1:1234/v1
 # Docker, LM Studio на этом же ПК: оставьте 127.0.0.1 —

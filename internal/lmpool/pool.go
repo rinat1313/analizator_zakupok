@@ -35,14 +35,29 @@ type holdKey struct{}
 type Pool struct {
 	cfg     EndpointConfig
 	client  *lmstudio.Client
+	info    LoadInfo
 	healthy atomic.Bool
 	busy    atomic.Bool
-	lastErr atomic.Value // string
+	lastErr atomic.Value
 
 	exclusive sync.Mutex
 
 	timeout     time.Duration
 	healthEvery time.Duration
+}
+
+type LoadInfo struct {
+	FilePath      string
+	FileRead      bool
+	FileError     string
+	EndpointCount int
+	Source        string
+	RawBaseURL    string
+	EffectiveURL  string
+	Rewritten     bool
+	Model         string
+	Name          string
+	InDocker      bool
 }
 
 type Status struct {
@@ -65,6 +80,7 @@ type EndpointStatus struct {
 }
 
 func Load(path string, fallback lmstudio.Options) (*Pool, error) {
+	info := LoadInfo{InDocker: inDocker()}
 	fc := FileConfig{HealthIntervalSec: 15}
 	if path == "" {
 		path = os.Getenv("LM_STUDIO_ENDPOINTS_FILE")
@@ -72,17 +88,30 @@ func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 	if path == "" {
 		path = "configs/lm_studio.yaml"
 	}
+	info.FilePath = path
 	if b, err := os.ReadFile(path); err == nil {
-		_ = yaml.Unmarshal(b, &fc)
+		info.FileRead = true
+		if uerr := yaml.Unmarshal(b, &fc); uerr != nil {
+			info.FileError = uerr.Error()
+			log.Printf("lmpool: parse %s: %v", path, uerr)
+		}
+		info.EndpointCount = len(fc.Endpoints)
 		log.Printf("lmpool: loaded %s (%d endpoints in file)", path, len(fc.Endpoints))
 	} else {
+		info.FileError = err.Error()
 		log.Printf("lmpool: no file %s (%v) — using LM_STUDIO_BASE_URL", path, err)
 	}
 
-	ep, err := pickSingleEndpoint(fc.Endpoints, fallback)
+	ep, source, raw, rewritten, err := pickSingleEndpoint(fc.Endpoints, fallback)
 	if err != nil {
 		return nil, err
 	}
+	info.Source = source
+	info.RawBaseURL = raw
+	info.EffectiveURL = ep.BaseURL
+	info.Rewritten = rewritten
+	info.Model = ep.Model
+	info.Name = ep.Name
 
 	timeout := fallback.Timeout
 	if timeout <= 0 {
@@ -105,6 +134,7 @@ func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 	p := &Pool{
 		cfg:         ep,
 		client:      cl,
+		info:        info,
 		timeout:     timeout,
 		healthEvery: healthEvery,
 	}
@@ -114,22 +144,23 @@ func Load(path string, fallback lmstudio.Options) (*Pool, error) {
 	return p, nil
 }
 
-func pickSingleEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (EndpointConfig, error) {
+func pickSingleEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (EndpointConfig, string, string, bool, error) {
 	if len(fromFile) > 1 {
 		log.Printf("lmpool: single-LLM mode — ignoring %d extra endpoint(s) from config", len(fromFile)-1)
 	}
 
-	ep, err := selectEndpoint(fromFile, fallback)
+	ep, source, err := selectEndpoint(fromFile, fallback)
 	if err != nil {
-		return EndpointConfig{}, err
+		return EndpointConfig{}, source, "", false, err
 	}
+	raw := ep.BaseURL
 	ep.BaseURL = rewriteLoopbackURL(ep.BaseURL, inDocker())
-	return ep, nil
+	return ep, source, raw, ep.BaseURL != raw, nil
 }
 
-func selectEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (EndpointConfig, error) {
+func selectEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (EndpointConfig, string, error) {
 	if len(fromFile) > 0 && strings.TrimSpace(fromFile[0].BaseURL) != "" {
-		return normalizeEndpoint(fromFile[0], fallback), nil
+		return normalizeEndpoint(fromFile[0], fallback), "file", nil
 	}
 	if v, ok := os.LookupEnv("LM_STUDIO_BASE_URL"); ok && strings.TrimSpace(v) != "" {
 		return normalizeEndpoint(EndpointConfig{
@@ -137,7 +168,7 @@ func selectEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (Endpo
 			BaseURL: v,
 			APIKey:  fallback.APIKey,
 			Model:   fallback.Model,
-		}, fallback), nil
+		}, fallback), "env", nil
 	}
 	if strings.TrimSpace(fallback.BaseURL) != "" {
 		return normalizeEndpoint(EndpointConfig{
@@ -145,9 +176,9 @@ func selectEndpoint(fromFile []EndpointConfig, fallback lmstudio.Options) (Endpo
 			BaseURL: fallback.BaseURL,
 			APIKey:  fallback.APIKey,
 			Model:   fallback.Model,
-		}, fallback), nil
+		}, fallback), "fallback", nil
 	}
-	return EndpointConfig{}, fmt.Errorf("lmpool: no LM Studio endpoint configured (configs/lm_studio.yaml or LM_STUDIO_BASE_URL)")
+	return EndpointConfig{}, "", fmt.Errorf("lmpool: no LM Studio endpoint configured (configs/lm_studio.yaml or LM_STUDIO_BASE_URL)")
 }
 
 func normalizeEndpoint(ep EndpointConfig, fallback lmstudio.Options) EndpointConfig {
@@ -353,3 +384,16 @@ func (p *Pool) Ping(ctx context.Context) error {
 
 func (p *Pool) Model() string   { return p.cfg.Model }
 func (p *Pool) BaseURL() string { return p.cfg.BaseURL }
+func (p *Pool) Info() LoadInfo  { return p.info }
+
+func (p *Pool) Probe(ctx context.Context) (string, error) {
+	u, err := p.client.Probe(ctx)
+	if err != nil {
+		p.healthy.Store(false)
+		p.lastErr.Store(err.Error())
+		return u, err
+	}
+	p.healthy.Store(true)
+	p.lastErr.Store("")
+	return u, nil
+}

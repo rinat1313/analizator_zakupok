@@ -5,6 +5,7 @@
 #     (в контейнере 127.0.0.1 подменяется на host.docker.internal)
 #   LM Studio на другой машине: http://192.168.x.x:1234/v1
 # После правки yaml: docker compose restart analizator
+# Логи запуска: ./logs/boot-*.log (последние 5) и GET /api/v1/logs/startup
 #
 # Платформа (zakupki-platform ./up.sh --ai) поднимает этот же образ
 # и задаёт core ANALIZATOR_URL=http://analizator:8088.
@@ -47,9 +48,11 @@ services:
       CHUNK_OVERLAP: ${CHUNK_OVERLAP:-250}
       MAX_CHUNKS: ${MAX_CHUNKS:-40}
       CONCURRENCY: ${CONCURRENCY:-1}
+      BOOT_LOG_DIR: /app/logs
     volumes:
       - ${TENDERS_HOST_PATH:-tenders_data}:/data/tenders
       - ./configs:/app/configs:ro
+      - ./logs:/app/logs
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:

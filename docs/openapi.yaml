@@ -26,6 +26,8 @@ tags:
     description: Чек-листы оценки
   - name: lm
     description: Пул LM Studio и smoke-тест
+  - name: logs
+    description: Логи запуска и инициализации
 
 paths:
   /health:
@@ -257,6 +259,27 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LMSmokeFail"
+
+  /api/v1/logs/startup:
+    get:
+      tags: [logs]
+      summary: Лог текущего запуска сервиса
+      description: |
+        Текст инициализации текущего процесса: прочитанный yaml LM Studio,
+        итоговый URL, rewrite loopback, результат GET `{base_url}/models`.
+        Существующие ручки не затрагивает. Файлы на диске — последние 5 запусков.
+      operationId: getStartupLog
+      responses:
+        "200":
+          description: Текст лога текущего старта
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                2026-08-26T09:00:00Z init service analizator_zakupok
+                2026-08-26T09:00:00Z lm source=file raw_base_url=http://192.168.1.124:1234/v1 effective_base_url=http://192.168.1.124:1234/v1 rewritten=false
+                2026-08-26T09:00:00Z lm probe GET http://192.168.1.124:1234/v1/models ok
 
   /openapi.yaml:
     get:

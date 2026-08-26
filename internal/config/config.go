@@ -46,6 +46,7 @@ type Config struct {
 
 	DatabaseURL string
 	Concurrency int
+	BootLogDir  string
 }
 
 // Load читает конфиг из переменных окружения.
@@ -74,6 +75,7 @@ func Load() Config {
 		DefaultList:        env("DEFAULT_CHECKLIST", "default"),
 		DatabaseURL:        env("DATABASE_URL", ""),
 		Concurrency:        envInt("CONCURRENCY", 1),
+		BootLogDir:         env("BOOT_LOG_DIR", "logs"),
 	}
 	if cfg.DoseMaxTokens <= 0 {
 		cfg.DoseMaxTokens = 400

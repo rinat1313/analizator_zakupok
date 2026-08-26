@@ -53,6 +53,8 @@ docker compose up -d --build
 
 Адрес LM Studio — `configs/lm_studio.yaml` (`endpoints[0].base_url`). В Docker `127.0.0.1` подменяется на `host.docker.internal`; для LLM на другой машине укажите LAN IP и перезапустите контейнер.
 
+Лог запуска (последние 5 файлов `logs/boot-*.log`): какой yaml прочитан, итоговый URL, `GET …/models`. С хоста: `curl -sS http://127.0.0.1:8088/api/v1/logs/startup` или `cat logs/$(ls -t logs/boot-*.log | head -1)`. В контейнер **без SSH**: `docker compose exec analizator sh`, файлы в `/app/logs`. Если «весь проект» (zakupki-platform) не монтирует `./configs`, в контейнере останется дефолтный `127.0.0.1` → `host.docker.internal`.
+
 ## Совместно с ZakupkiParser
 
 Рекомендуемый запуск всего стека — из оркестратора **[zakupki-platform](https://github.com/rinat1313/zakupki-platform)**:
@@ -165,6 +167,7 @@ YAML в `configs/checklists/`:
 | `GET` | `/api/v1/analyze/progress/{reg}` | прогресс дозированного анализа |
 | `GET` | `/api/v1/analysis/{reg}` | получить сохранённый анализ |
 | `GET` | `/api/v1/lm/pool` | статус пула LM Studio |
+| `GET` | `/api/v1/logs/startup` | лог текущего запуска (yaml URL, probe LM Studio) |
 | `POST` | `/api/v1/lm/smoke` | smoke-тест вызова LM |
 | `GET` | `/swagger/` | Swagger UI |
 | `GET` | `/openapi.yaml` | OpenAPI спецификация |

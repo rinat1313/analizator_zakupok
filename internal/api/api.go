@@ -17,12 +17,13 @@ import (
 
 // Server HTTP API анализатора.
 type Server struct {
-	cfg   config.Config
-	svc   *analyzer.Service
-	store *store.Store
-	llm   analyzer.LLM
-	pool  *lmpool.Pool
-	mux   *http.ServeMux
+	cfg        config.Config
+	svc        *analyzer.Service
+	store      *store.Store
+	llm        analyzer.LLM
+	pool       *lmpool.Pool
+	mux        *http.ServeMux
+	startupLog func() string
 }
 
 func New(cfg config.Config, svc *analyzer.Service, st *store.Store, llm analyzer.LLM) *Server {
@@ -31,6 +32,11 @@ func New(cfg config.Config, svc *analyzer.Service, st *store.Store, llm analyzer
 		s.pool = p
 	}
 	s.routes()
+	return s
+}
+
+func (s *Server) WithStartupLog(fn func() string) *Server {
+	s.startupLog = fn
 	return s
 }
 
@@ -45,6 +51,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/analyze/progress/{reg}", s.handleAnalyzeProgress)
 	s.mux.HandleFunc("GET /api/v1/lm/pool", s.handleLMPool)
 	s.mux.HandleFunc("POST /api/v1/lm/smoke", s.handleLMSmoke)
+	s.mux.HandleFunc("GET /api/v1/logs/startup", s.handleStartupLog)
 	s.mux.HandleFunc("GET /api/v1/analysis/{reg}", s.handleGetAnalysis)
 	s.mux.HandleFunc("GET /openapi.yaml", s.handleOpenAPI)
 	s.mux.HandleFunc("GET /swagger", s.handleSwaggerRedirect)
@@ -95,6 +102,18 @@ func (s *Server) handleLMPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.pool.Status())
+}
+
+func (s *Server) handleStartupLog(w http.ResponseWriter, r *http.Request) {
+	body := "startup log is empty\n"
+	if s.startupLog != nil {
+		if t := s.startupLog(); t != "" {
+			body = t
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(body))
 }
 
 func (s *Server) handleListChecklists(w http.ResponseWriter, r *http.Request) {

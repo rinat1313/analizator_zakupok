@@ -141,3 +141,42 @@ func TestAnalyzeValidation(t *testing.T) {
 
 	_ = os.MkdirAll(filepath.Join(root, "x", store.DirAnalysis), 0o755)
 }
+
+func TestStartupLogEndpoint(t *testing.T) {
+	root := t.TempDir()
+	cfg := config.Config{
+		TendersRoot:     root,
+		ChecklistsDir:   filepath.Join("..", "..", "configs", "checklists"),
+		DefaultList:     "default",
+		LMStudioBaseURL: "http://127.0.0.1:1/v1",
+		Concurrency:     1,
+	}
+	st, err := store.New(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	llm := lmstudio.New(lmstudio.Options{BaseURL: cfg.LMStudioBaseURL, Model: "x"})
+	svc := analyzer.New(cfg, llm, st)
+	srv := api.New(cfg, svc, st, llm).WithStartupLog(func() string {
+		return "init effective_base_url=http://192.168.1.124:1234/v1\nlm probe GET http://192.168.1.124:1234/v1/models error: connection refused\n"
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/logs/startup", nil)
+	rr := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s", rr.Code, rr.Body.String())
+	}
+	ct := rr.Header().Get("Content-Type")
+	if !strings.Contains(ct, "text/plain") {
+		t.Fatalf("content-type=%q", ct)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "effective_base_url=http://192.168.1.124:1234/v1") {
+		t.Fatalf("body=%s", body)
+	}
+	if !strings.Contains(body, "GET http://192.168.1.124:1234/v1/models") {
+		t.Fatalf("body=%s", body)
+	}
+}

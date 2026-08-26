@@ -92,7 +92,7 @@ type chatResponse struct {
 		Type    string `json:"type"`
 	} `json:"error,omitempty"`
 	Usage *struct {
-		CompletionTokens int `json:"completion_tokens"`
+		CompletionTokens        int `json:"completion_tokens"`
 		CompletionTokensDetails *struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
 		} `json:"completion_tokens_details"`
@@ -267,6 +267,16 @@ func (c *Client) Ping(ctx context.Context) error {
 	c.pingAt = time.Now()
 	c.pingErr = err
 	return err
+}
+
+func (c *Client) Probe(ctx context.Context) (string, error) {
+	u := strings.TrimRight(c.baseURL, "/") + "/models"
+	c.pingMu.Lock()
+	defer c.pingMu.Unlock()
+	err := c.pingNow(ctx)
+	c.pingAt = time.Now()
+	c.pingErr = err
+	return u, err
 }
 
 func (c *Client) pingNow(ctx context.Context) error {

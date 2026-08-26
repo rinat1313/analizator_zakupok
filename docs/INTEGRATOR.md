@@ -12,6 +12,7 @@
 | System-промпт «как отвечать» для пункта | `configs/prompts/item_system.txt` | нет* |
 | System-промпт итога (participate/caution/skip) | `configs/prompts/synthesize_system.txt` | нет* |
 | URL и модель LM Studio | `configs/lm_studio.yaml` (`endpoints[0]`) | да (рестарт процесса/контейнера) |
+| Лог запуска | `logs/boot-*.log` и `GET /api/v1/logs/startup` | пишется при старте |
 | Загрузка модели, порт, LAN | **приложение LM Studio** на ПК с GPU | — |
 
 \* при `docker compose` с volume `./configs:/app/configs:ro` — достаточно сохранить файл; сервис читает чек-лист на каждый запрос. Промпты кэшируются в памяти процесса — после правки `configs/prompts/` сделайте `docker compose restart analizator`.
@@ -94,6 +95,32 @@ curl -s 'http://127.0.0.1:8088/health?lm=1'
 ```
 
 В `health` поле `lm_base_url` должно совпадать с `base_url` из yaml (в Docker для `127.0.0.1` будет `host.docker.internal`). С `?lm=1` ожидайте `"lm_studio":"ok"`. Если `"unavailable"` — смотрите `lm_studio_error`, URL и фаервол.
+
+### Логи запуска (куда смотреть)
+
+При старте сервис пишет, какой yaml прочитан, `raw_base_url` / `effective_base_url`, был ли rewrite, и результат `GET {url}/models`. Хранятся **последние 5** файлов `boot-*.log`.
+
+С хоста (этот репозиторий + `docker compose`):
+
+```bash
+ls -lt logs/boot-*.log
+cat logs/$(ls -t logs/boot-*.log | head -1)
+curl -sS http://127.0.0.1:8088/api/v1/logs/startup
+```
+
+В контейнере **нет SSH**. Зайти так:
+
+```bash
+docker compose ps
+docker compose exec analizator sh
+ls -lt /app/logs
+cat $(ls -t /app/logs/boot-*.log | head -1)
+exit
+```
+
+Или без shell: `docker compose logs analizator` (тот же текст в stdout).
+
+Если поднимаете **весь проект** (zakupki-platform), их compose может **не** монтировать `configs/lm_studio.yaml` и `./logs`. Тогда в контейнере будет образный `127.0.0.1` → rewrite на `host.docker.internal` (`192.168.65.254`). Имя контейнера смотрите через `docker ps`; вход: `docker exec -it <имя> sh`.
 
 ---
 

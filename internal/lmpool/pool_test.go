@@ -90,12 +90,19 @@ endpoints:
 	if len(st.Endpoints) != 1 || st.Endpoints[0].Name != "lan" {
 		t.Fatalf("status=%+v", st)
 	}
+	info := p.Info()
+	if info.Source != "file" || info.RawBaseURL != "http://192.168.1.124:1234/v1" || info.EffectiveURL != "http://192.168.1.124:1234/v1" || info.Rewritten {
+		t.Fatalf("info=%+v", info)
+	}
+	if !info.FileRead || info.FilePath != path {
+		t.Fatalf("file info=%+v", info)
+	}
 }
 
 func TestPickSingleEndpointYAMLWinsAPIKey(t *testing.T) {
 	stubDocker(t, false)
 	t.Setenv("LM_STUDIO_BASE_URL", "http://host.docker.internal:1234/v1")
-	ep, err := pickSingleEndpoint([]EndpointConfig{{
+	ep, _, _, _, err := pickSingleEndpoint([]EndpointConfig{{
 		BaseURL: "http://192.168.1.124:1234/v1",
 		APIKey:  "from-yaml",
 		Model:   "yaml-model",
@@ -116,7 +123,7 @@ func TestPickSingleEndpointYAMLWinsAPIKey(t *testing.T) {
 func TestPickSingleEndpointEnvFallback(t *testing.T) {
 	stubDocker(t, false)
 	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
-	ep, err := pickSingleEndpoint(nil, lmstudio.Options{Model: "env-model", APIKey: "k"})
+	ep, _, _, _, err := pickSingleEndpoint(nil, lmstudio.Options{Model: "env-model", APIKey: "k"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +138,7 @@ func TestPickSingleEndpointEnvFallback(t *testing.T) {
 func TestPickSingleEndpointEmptyYAMLUsesEnv(t *testing.T) {
 	stubDocker(t, false)
 	t.Setenv("LM_STUDIO_BASE_URL", "http://10.0.0.5:1234/v1")
-	ep, err := pickSingleEndpoint([]EndpointConfig{{BaseURL: "  ", Name: "x"}}, lmstudio.Options{Model: "m"})
+	ep, _, _, _, err := pickSingleEndpoint([]EndpointConfig{{BaseURL: "  ", Name: "x"}}, lmstudio.Options{Model: "m"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +150,7 @@ func TestPickSingleEndpointEmptyYAMLUsesEnv(t *testing.T) {
 func TestPickSingleEndpointEmptyEnvUsesYAML(t *testing.T) {
 	stubDocker(t, false)
 	t.Setenv("LM_STUDIO_BASE_URL", "")
-	ep, err := pickSingleEndpoint([]EndpointConfig{{
+	ep, _, _, _, err := pickSingleEndpoint([]EndpointConfig{{
 		BaseURL: "http://192.168.1.124:1234/v1",
 		Model:   "m",
 	}}, lmstudio.Options{BaseURL: "http://127.0.0.1:1234/v1"})
@@ -183,7 +190,7 @@ func TestRewriteLoopbackURL(t *testing.T) {
 func TestPickSingleEndpointDockerRewritesLoopback(t *testing.T) {
 	stubDocker(t, true)
 	t.Setenv("LM_STUDIO_BASE_URL", "")
-	ep, err := pickSingleEndpoint([]EndpointConfig{{
+	ep, source, raw, rewritten, err := pickSingleEndpoint([]EndpointConfig{{
 		BaseURL: "http://127.0.0.1:1234/v1",
 		Model:   "m",
 	}}, lmstudio.Options{})
@@ -193,12 +200,15 @@ func TestPickSingleEndpointDockerRewritesLoopback(t *testing.T) {
 	if ep.BaseURL != "http://host.docker.internal:1234/v1" {
 		t.Fatalf("base=%s", ep.BaseURL)
 	}
+	if source != "file" || raw != "http://127.0.0.1:1234/v1" || !rewritten {
+		t.Fatalf("source=%s raw=%s rewritten=%v", source, raw, rewritten)
+	}
 }
 
 func TestPickSingleEndpointDockerKeepsLAN(t *testing.T) {
 	stubDocker(t, true)
 	t.Setenv("LM_STUDIO_BASE_URL", "http://host.docker.internal:1234/v1")
-	ep, err := pickSingleEndpoint([]EndpointConfig{{
+	ep, source, raw, rewritten, err := pickSingleEndpoint([]EndpointConfig{{
 		BaseURL: "http://192.168.1.124:1234/v1",
 		Model:   "m",
 	}}, lmstudio.Options{BaseURL: "http://host.docker.internal:1234/v1"})
@@ -207,6 +217,9 @@ func TestPickSingleEndpointDockerKeepsLAN(t *testing.T) {
 	}
 	if ep.BaseURL != "http://192.168.1.124:1234/v1" {
 		t.Fatalf("base=%s", ep.BaseURL)
+	}
+	if source != "file" || rewritten || raw != "http://192.168.1.124:1234/v1" {
+		t.Fatalf("source=%s raw=%s rewritten=%v", source, raw, rewritten)
 	}
 }
 
@@ -289,4 +302,18 @@ func TestHoldQueuesSecondCaller(t *testing.T) {
 	}
 	_ = ctx2
 	release2()
+}
+
+func TestProbeDoesNotHold(t *testing.T) {
+	stubDocker(t, false)
+	p, err := Load("", lmstudio.Options{BaseURL: "http://127.0.0.1:1/v1", Model: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _ = p.Probe(ctx)
+	if p.Status().Busy != 0 {
+		t.Fatal("probe must not take exclusive hold")
+	}
 }

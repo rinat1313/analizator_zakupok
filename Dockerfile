@@ -17,7 +17,8 @@ ENV HTTP_ADDR=:8088 \
     TENDERS_ROOT=/data/tenders \
     CHECKLISTS_DIR=/app/configs/checklists \
     PROMPTS_DIR=/app/configs/prompts \
-    LM_STUDIO_ENDPOINTS_FILE=/app/configs/lm_studio.yaml
+    LM_STUDIO_ENDPOINTS_FILE=/app/configs/lm_studio.yaml \
+    BOOT_LOG_DIR=/app/logs
 EXPOSE 8088
 VOLUME ["/data/tenders"]
 HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=10 \
