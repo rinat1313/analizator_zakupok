@@ -15,7 +15,7 @@
 #   base_url: http://192.168.1.124:1234/v1
 
 endpoints:
-  - base_url: http://10.2.12.111:1234/v1
+  - base_url: http://host.docker.internal:1234/v1
     api_key: lm-studio
     model: qwen/qwen3-8b
     name: lm-mac-111
